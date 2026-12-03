@@ -93,3 +93,24 @@ def test_player_loop_drains_queue(voice_home, monkeypatch, tmp_path):
     s2 = state.load("sess3")
     assert s2.queue == []
     assert s2.current_pid is None
+
+
+def test_stop_and_silence_turn(voice_home, monkeypatch):
+    from scripts import playback, state
+
+    killed = []
+    monkeypatch.setattr(playback.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(playback.os, "killpg",
+                        lambda pgid, sig: killed.append(pgid))
+
+    s = state.load("sess3")
+    s.current_pid = 4242
+    s.queue = ["chunk"]
+    state.save(s)
+
+    playback.stop_and_silence_turn("sess3")
+
+    s2 = state.load("sess3")
+    assert killed == [4242]
+    assert s2.queue == [] and s2.current_pid is None
+    assert s2.silence_next_stop is True

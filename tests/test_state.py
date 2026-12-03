@@ -155,3 +155,14 @@ def test_clean_stale_tolerates_unlink_errors(voice_home: Path, monkeypatch):
     state.clean_stale(max_age_seconds=24 * 3600)
     # b should be reaped despite a's failure.
     assert not b.exists()
+
+
+def test_silence_flag_round_trip(voice_home: Path):
+    from scripts import state
+
+    s = state.load("silenced")
+    assert s.silence_next_stop is False
+    s.silence_next_stop = True
+    state.save(s)
+
+    assert state.load("silenced").silence_next_stop is True
