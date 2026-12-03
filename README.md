@@ -26,7 +26,7 @@ A Claude Code plugin that gives Claude a spoken voice. The natural-language part
 | **B** | Same as A, plus automatic short cues ("Looking that up", "Pulling it up") before tool calls via a hook-driven PreToolUse event. Both end-of-turn and pre-tool speech are fully deterministic and hook-driven. `speak_cli` is reserved for between-tool interjections only. |
 | **C** | Final response plus distinct alerts when Claude hits a `Notification` event (asks for permission, signals a blocker, etc.). |
 
-Mode is set via `~/.claude/voice/config.json`. The setup skill regenerates `hooks/hooks.json` so only the hooks for the current mode are registered. In mode B, a `SessionStart` hook injects instructions forbidding Claude from narrating tool calls (the PreToolUse hook handles this deterministically) and reserving `speak_cli` for optional interjections between tool calls.
+Mode is set via `~/.claude/voice/config.json`. `hooks/hooks.json` registers every hook statically, so it never needs regenerating or surviving an update. `PreToolUse` and `Notification` carry a `--modes` argument, and `speak.py` exits before doing any work when the configured mode isn't listed. In mode B, a `SessionStart` hook injects instructions forbidding Claude from narrating tool calls (the PreToolUse hook handles this deterministically) and reserving `speak_cli` for optional interjections between tool calls.
 
 ## Requirements
 

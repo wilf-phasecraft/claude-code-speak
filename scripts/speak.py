@@ -9,9 +9,28 @@ _PLUGIN_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PLUGIN_ROOT not in sys.path:
     sys.path.insert(0, _PLUGIN_ROOT)
 
+from scripts.config import load as load_config, plugin_root
+
+
+def _mode_gate_passes(argv: list[str]) -> bool:
+    """Whether this hook invocation matters in the configured mode.
+
+    Hooks registered with `--modes=B,C` only act in those modes. Checking here,
+    before the imports below (~100 ms) and before a worker process is spawned,
+    keeps a statically registered hook free in the other modes.
+    """
+    allowed = next((a.split("=", 1)[1] for a in argv if a.startswith("--modes=")), None)
+    if allowed is None:
+        return True
+    cfg = load_config()
+    return cfg.enabled and cfg.mode in allowed.split(",")
+
+
+if __name__ == "__main__" and not _mode_gate_passes(sys.argv):
+    sys.exit(0)
+
 import json
 from scripts import extract, playback, state as state_mod, tool_phrases
-from scripts.config import load as load_config, plugin_root
 from scripts.log import get_logger
 from scripts.transcript import last_assistant_text, wait_for_new_message
 

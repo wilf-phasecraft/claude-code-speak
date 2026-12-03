@@ -17,7 +17,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/speak.py\""
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/speak.py\" --modes=B,C"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/speak.py\" --modes=C"
           }
         ]
       }

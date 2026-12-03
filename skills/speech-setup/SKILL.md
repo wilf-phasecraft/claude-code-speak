@@ -1,6 +1,6 @@
 ---
 name: speech-setup
-description: Configure or change Claude Speech — install deps, set the Deepgram API key or a local Pocket TTS server, pick a voice and a mode (A/B/C), regenerate hooks.json, smoke test.
+description: Configure or change Claude Speech — install deps, set the Deepgram API key or a local Pocket TTS server, pick a voice and a mode (A/B/C), smoke test.
 triggers:
   - set up speech
   - configure speech
@@ -170,21 +170,7 @@ Build the config object based on the user's picks and write to `~/.claude/voice/
 
 If the user chose Pocket TTS, also add `"pocket_tts_voice": "<chosen-voice-name>"`.
 
-## Step 6 — Regenerate hooks.json
-
-Run:
-
-```
-cd "${CLAUDE_PLUGIN_ROOT}"
-python3 -c "from scripts.hooks_gen import write; from scripts.config import config_path; \
-from pathlib import Path; import json; cfg = json.load(open(config_path())); \
-write(mode=cfg['mode'], out_path=Path('hooks/hooks.json'))"
-```
-
-Verify by `cat hooks/hooks.json` and confirming the expected events are present
-for the chosen mode.
-
-## Step 7 — Smoke test
+## Step 6 — Smoke test
 
 Synthesize and play "Voice setup complete. I'm ready to talk." through the same
 pipeline the hooks would use:
@@ -202,20 +188,21 @@ Ask: "Did you hear that?" If they heard the wrong voice (e.g. `say` when they
 expected Aura or Pocket TTS), check `~/.claude/voice/voice.log` for the fallback reason and
 surface it.
 
-## Step 8 — Reload notice
+## Step 7 — Reload notice
 
 Tell the user:
 
-> "Run `/reload-plugins` in this Claude Code session to pick up the new hook
-> registration. After that, every turn from Claude will be spoken aloud."
+> "Config changes apply from the next turn. If the plugin was only just
+> installed, run `/reload-plugins` once to register its hooks; after that, every
+> turn from Claude will be spoken aloud."
 
 ## Re-running
 
 If the user invokes this skill again, skip steps that are already done unless they
 explicitly want to change them. Common shortcuts:
 
-- "change voice" → jump to Step 3 + 5 + 6.
-- "change mode" → jump to Step 4 + 5 + 6.
+- "change voice" → jump to Step 3 + 5.
+- "change mode" → jump to Step 4 + 5.
 - "rotate key" → jump to Step 2 only.
-- "use pocket tts" → jump to Step 2b + 3 + 5 + 6 + 7.
-- "mute voice" → set `enabled: false` in `~/.claude/voice/config.json` (skip hooks regen).
+- "use pocket tts" → jump to Step 2b + 3 + 5 + 6.
+- "mute voice" → set `enabled: false` in `~/.claude/voice/config.json`.
