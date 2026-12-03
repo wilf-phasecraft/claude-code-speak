@@ -34,7 +34,7 @@ Mode is set via `config.json`. The setup skill regenerates `hooks/hooks.json` so
 - Python 3.10+
 - [Claude Code](https://claude.com/claude-code)
 - Optional but recommended: a [Deepgram](https://deepgram.com) API key (free tier works; Aura-2 voices are well above `say` quality)
-- Optional but recommended: `ffplay` from `ffmpeg` (`brew install ffmpeg`). With `ffplay`, audio streams directly from Deepgram for ~1s time-to-first-audio. Without it, the plugin falls back to writing temp mp3s and playing with `afplay`.
+- Optional but recommended: `ffplay` from `ffmpeg` (`brew install ffmpeg`). With `ffplay`, audio streams directly from Deepgram for ~1s time-to-first-audio, or from Pocket TTS for a fraction of a second. Without it, the plugin falls back to writing temp files and playing with `afplay`.
 - Optional: [Piper](https://github.com/rhasspy/piper) for local neural TTS that beats `say` quality without needing a network. See the [Voices](#voices) section below.
 - Optional: [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) for local neural TTS with no GPL dependencies (MIT code, CC BY 4.0 weights). Needs [`uv`](https://docs.astral.sh/uv/) (`brew install uv`). See [Voices](#voices).
 
@@ -177,7 +177,8 @@ Then in `config.json`:
 - `pocket_tts_voice` takes a built-in voice name (`alba`, `marius`, `javert`, `jean`, `fantine`, `cosette`, `eponine`, `azelma`, …) or an `hf://` / `https://` URL to a voice. Leave it empty to use the server's default voice.
 - `pocket_tts_url` points at the server (default `http://localhost:8000`). Change it if you run `serve --port`.
 - `speech_rate` does not apply to Pocket TTS.
-- Audio is file-based: each chunk is rendered fully, then played with `afplay`.
+- With `ffplay` installed, audio streams: playback starts as soon as the server sends the first samples, and all chunks of a reply share one `ffplay`, so there are no gaps between sentences. Without `ffplay`, each chunk is rendered fully, then played with `afplay`.
+- Speech still starts only after Claude finishes its reply, because the plugin speaks from the `Stop` hook.
 - If the server is not running, the plugin falls through to `fallback_tts`.
 
 To keep the server running across logins, add a launchd agent at `~/Library/LaunchAgents/com.kyutai.pocket-tts.plist`. Use the absolute path from `which uvx`:
@@ -288,9 +289,7 @@ Named `speech-*` rather than `voice-*` to avoid clashing with Anthropic's built-
 ## Roadmap (post-v1)
 
 - Overlap synthesis: kick off the next chunk's Deepgram request before the current chunk finishes streaming, so its bytes are ready the moment the previous audio drains.
-- Piper streaming via `--output_raw` piped into `ffplay` (currently file-based).
-- Pocket TTS streaming: the server already streams WAV, so it could feed `ffplay` the way Deepgram does (currently file-based).
-- Linux/Windows fallback (replace `say` with `espeak-ng`).
+- Piper streaming via `--output_raw` piped into `ffplay` (currently file-based).- Linux/Windows fallback (replace `say` with `espeak-ng`).
 - Cost telemetry surfaced through the setup skill.
 
 ## License
