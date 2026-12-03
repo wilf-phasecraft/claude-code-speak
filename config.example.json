@@ -4,6 +4,8 @@
   "voice": "aura-2-thalia-en",
   "primary_tts": "deepgram",
   "fallback_tts": "say",
+  "pocket_tts_url": "http://localhost:8000",
+  "pocket_tts_voice": "",
   "rewrite": false,
   "haiku_model": "claude-haiku-4-5-20251001",
   "min_words": 3,

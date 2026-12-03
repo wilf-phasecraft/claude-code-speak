@@ -1,6 +1,7 @@
-"""Text-to-speech with three local/cloud backends:
+"""Text-to-speech with four local/cloud backends:
 - Deepgram (cloud, neural Aura-2 voices, streaming-capable)
 - Piper (local, neural ONNX voices, file-based)
+- Pocket TTS (local, neural, via a `pocket-tts serve` HTTP server, streaming-capable)
 - macOS `say` (local, classic system voices, file-based)
 
 The synthesize chain walks `[cfg.primary_tts, cfg.fallback_tts]` in order
@@ -194,6 +195,81 @@ def _synthesize_piper(
         return None
 
 
+POCKET_TTS_TIMEOUT_SECONDS = 30
+POCKET_TTS_HEALTH_TIMEOUT_SECONDS = 1
+
+
+def _pocket_tts_request(*, text: str, base_url: str, voice: str) -> urllib.request.Request:
+    """Build the form POST to `{base_url}/tts` that `pocket-tts serve` expects."""
+    fields = {"text": text}
+    if voice:
+        fields["voice_url"] = voice
+    return urllib.request.Request(
+        base_url.rstrip("/") + "/tts",
+        data=urllib.parse.urlencode(fields).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+
+
+def _pocket_tts_healthy(base_url: str) -> bool:
+    """True if `{base_url}/health` answers 200 within a second."""
+    try:
+        with urllib.request.urlopen(base_url.rstrip("/") + "/health",
+                                    timeout=POCKET_TTS_HEALTH_TIMEOUT_SECONDS) as resp:
+            return getattr(resp, "status", 200) == 200
+    except Exception:
+        return False
+
+
+def _synthesize_pocket_tts(*, text: str, base_url: str, voice: str) -> Path | None:
+    """Synthesize `text` via a local `pocket-tts serve` HTTP server.
+
+    Kyutai Pocket TTS needs no phonemizer (SentencePiece tokenizer), so
+    unlike Piper/Kokoro it pulls in no GPL espeak-ng. Start the server once
+    with e.g. `uvx pocket-tts serve`; keeping it resident avoids paying the
+    model-load cost on every utterance.
+
+    This is the file-based path, used when `ffplay` is unavailable or as a
+    fallback backend. With `ffplay` installed and `pocket_tts` as primary,
+    `_stream_pocket_tts_to_ffplay` streams instead.
+
+    POSTs form fields to `{base_url}/tts` and writes the returned WAV.
+    Returns None (and logs why) if unconfigured, unreachable, or empty.
+    Pocket TTS has no speed control, so `speech_rate` is not applied.
+    """
+    log = get_logger()
+    if not base_url:
+        log.info("pocket_tts: pocket_tts_url not configured; skipping")
+        return None
+
+    req = _pocket_tts_request(text=text, base_url=base_url, voice=voice)
+
+    try:
+        with urllib.request.urlopen(req, timeout=POCKET_TTS_TIMEOUT_SECONDS) as resp:
+            audio = resp.read()
+    except urllib.error.HTTPError as e:
+        log.warning("pocket_tts returned %d: %s", e.code, e.reason)
+        return None
+    except urllib.error.URLError as e:
+        log.warning("pocket_tts unreachable at %s: %s", base_url, e.reason)
+        return None
+    except Exception as e:
+        log.warning("pocket_tts unexpected error: %s", e)
+        return None
+
+    if not audio:
+        log.warning("pocket_tts returned empty body")
+        return None
+    try:
+        out = _tmp_dir() / f"{uuid.uuid4().hex}.wav"
+        out.write_bytes(audio)
+    except OSError as e:
+        log.warning("pocket_tts could not write tmp file: %s", e)
+        return None
+    return out
+
+
 SAY_TIMEOUT_SECONDS = 15
 
 
@@ -229,7 +305,7 @@ def _synthesize_say(*, text: str, voice_name: str) -> Path | None:
         return None
 
 
-_VALID_BACKENDS = ("deepgram", "piper", "say")
+_VALID_BACKENDS = ("deepgram", "piper", "pocket_tts", "say")
 
 
 def _try_backend(backend: str, *, text: str, cfg, api_key: str) -> Path | None:
@@ -253,6 +329,12 @@ def _try_backend(backend: str, *, text: str, cfg, api_key: str) -> Path | None:
             text=text,
             voice_path=cfg.piper_voice,
             speech_rate=cfg.speech_rate,
+        )
+    if backend == "pocket_tts":
+        return _synthesize_pocket_tts(
+            text=text,
+            base_url=cfg.pocket_tts_url,
+            voice=cfg.pocket_tts_voice,
         )
     if backend == "say":
         say_voice = cfg.say_voice_map.get(cfg.voice, "Samantha")
@@ -461,10 +543,56 @@ def _stream_chunks_through_ffplay(
     Returns True if at least one chunk was successfully streamed; False if
     ffplay couldn't be spawned or no chunks arrived. Never raises.
     """
-    log = get_logger()
-
     if not api_key:
         return False
+
+    def stream_chunk(text: str, player) -> str:
+        return _stream_one_chunk_to_player(
+            text=text,
+            player=player,
+            voice=voice,
+            api_key=api_key,
+            speech_rate=speech_rate,
+            max_chars=max_chars,
+        )
+
+    return _stream_chunks_to_ffplay(
+        get_next_text=get_next_text,
+        stream_chunk=stream_chunk,
+        on_player_pid=on_player_pid,
+    )
+
+
+# ffplay input flags for low-latency MP3 streaming (Deepgram). See the comment
+# in `_stream_deepgram_to_ffplay` for what each flag does.
+_FFPLAY_MP3_INPUT_ARGS = ("-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0")
+
+# ffplay input flags for Pocket TTS's streamed WAV. No `-fflags nobuffer`: it
+# discards the packets read while probing, which for PCM is real audio (2048
+# samples, ~85 ms, measured with ffplay 6.1). Forcing `-f wav` skips format
+# probing; the small probesize/analyzeduration still keep startup fast.
+_FFPLAY_WAV_INPUT_ARGS = ("-f", "wav", "-probesize", "32", "-analyzeduration", "0")
+
+
+def _stream_chunks_to_ffplay(
+    *,
+    get_next_text: Callable[[], "str | None"],
+    stream_chunk: Callable[[str, "subprocess.Popen"], str],
+    on_player_pid: Callable[[int], None],
+    input_args: "tuple[str, ...]" = _FFPLAY_MP3_INPUT_ARGS,
+) -> bool:
+    """Backend-neutral core of `_stream_chunks_through_ffplay`.
+
+    Spawns one ffplay (with `input_args` before `-i pipe:0`) and calls
+    `stream_chunk(text, player)` for each chunk. `stream_chunk` writes that
+    chunk's audio bytes to `player.stdin` and returns "ok", "skip"
+    (recoverable failure; try the next chunk) or "broken_pipe" (ffplay's
+    stdin died; stop writing).
+
+    Returns True if at least one chunk streamed. Never raises.
+    """
+    log = get_logger()
+
     if shutil.which("ffplay") is None:
         log.info("ffplay not on PATH; streaming disabled")
         return False
@@ -479,9 +607,7 @@ def _stream_chunks_through_ffplay(
         player = subprocess.Popen(
             [
                 "ffplay", "-nodisp", "-autoexit", "-loglevel", "error",
-                "-fflags", "nobuffer",
-                "-probesize", "32",
-                "-analyzeduration", "0",
+                *input_args,
                 "-i", "pipe:0",
             ],
             stdin=subprocess.PIPE,
@@ -507,14 +633,7 @@ def _stream_chunks_through_ffplay(
     stdin_alive = True
     while text is not None:
         if stdin_alive:
-            ok_chunk = _stream_one_chunk_to_player(
-                text=text,
-                player=player,
-                voice=voice,
-                api_key=api_key,
-                speech_rate=speech_rate,
-                max_chars=max_chars,
-            )
+            ok_chunk = stream_chunk(text, player)
             if ok_chunk == "broken_pipe":
                 # ffplay died; we can't push any more bytes. Drain the queue
                 # by pulling remaining chunks (so the caller's queue empties)
@@ -522,7 +641,7 @@ def _stream_chunks_through_ffplay(
                 stdin_alive = False
             elif ok_chunk == "ok":
                 any_streamed = True
-            # ok_chunk == "skip" (Deepgram failure): try the next chunk.
+            # ok_chunk == "skip" (synthesis failure): try the next chunk.
         text = get_next_text()
 
     try:
@@ -603,6 +722,135 @@ def _stream_one_chunk_to_player(
     return "broken_pipe" if pipe_broken else "ok"
 
 
+class _PlayerGone(Exception):
+    """ffplay's stdin closed while audio was being written to it."""
+
+
+def _read_exact(resp, n: int) -> bytes | None:
+    """Read exactly `n` bytes from `resp`, or None if it ends first."""
+    buf = b""
+    while len(buf) < n:
+        part = resp.read(n - len(buf))
+        if not part:
+            return None
+        buf += part
+    return buf
+
+
+def _read_wav_header(resp) -> bytes | None:
+    """Read a RIFF/WAVE header from the front of `resp`.
+
+    Consumes everything up to and including the `data` chunk's 8-byte
+    header, so the next read returns PCM samples. Returns the consumed
+    header bytes, or None if the stream is not a well-formed WAV.
+    """
+    head = _read_exact(resp, 12)
+    if head is None or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+        return None
+    header = head
+    for _ in range(16):  # bound the walk over chunks before `data`
+        chunk_head = _read_exact(resp, 8)
+        if chunk_head is None:
+            return None
+        header += chunk_head
+        if chunk_head[:4] == b"data":
+            return header
+        size = int.from_bytes(chunk_head[4:], "little")
+        body = _read_exact(resp, size + (size & 1))  # chunks are word-aligned
+        if body is None:
+            return None
+        header += body
+    return None
+
+
+def _stream_pocket_tts_to_ffplay(
+    *,
+    get_next_text: Callable[[], "str | None"],
+    base_url: str,
+    voice: str,
+    on_player_pid: Callable[[int], None],
+) -> bool:
+    """Stream Pocket TTS audio for each chunk into a single ffplay.
+
+    `pocket-tts serve` answers each request with a streamed 16-bit mono WAV
+    whose header declares a huge length. ffplay gets the first response's
+    header once; for later chunks the header is stripped and only PCM is
+    forwarded, so ffplay sees one continuous WAV and plays it gaplessly.
+
+    Checks `{base_url}/health` before taking any chunk, so a stopped server
+    leaves every chunk for the file-based fallback. Returns True if at least
+    one chunk streamed. Never raises.
+    """
+    log = get_logger()
+    if not base_url:
+        return False
+    if shutil.which("ffplay") is None:
+        log.info("ffplay not on PATH; pocket_tts streaming disabled")
+        return False
+    if not _pocket_tts_healthy(base_url):
+        log.info("pocket_tts: no server at %s; streaming disabled", base_url)
+        return False
+
+    header_sent = False
+
+    def stream_chunk(text: str, player) -> str:
+        nonlocal header_sent
+
+        def put(data: bytes) -> None:
+            try:
+                player.stdin.write(data)
+                player.stdin.flush()
+            except (BrokenPipeError, OSError) as e:
+                raise _PlayerGone(e) from e
+
+        req = _pocket_tts_request(text=text, base_url=base_url, voice=voice)
+        written = 0
+        try:
+            with urllib.request.urlopen(req, timeout=POCKET_TTS_TIMEOUT_SECONDS) as resp:
+                header = _read_wav_header(resp)
+                if header is None:
+                    log.warning("pocket_tts-stream: response is not a WAV stream")
+                    return "skip"
+                if not header_sent:
+                    put(header)
+                    header_sent = True
+                while True:
+                    data = resp.read(_STREAM_CHUNK_BYTES)
+                    if not data:
+                        break
+                    put(data)
+                    written += len(data)
+            status = "ok" if written else "skip"
+        except _PlayerGone as e:
+            log.warning("ffplay stdin closed mid-stream: %s", e)
+            return "broken_pipe"
+        except urllib.error.HTTPError as e:
+            log.warning("pocket_tts-stream returned %d: %s", e.code, e.reason)
+            status = "skip"
+        except urllib.error.URLError as e:
+            log.warning("pocket_tts-stream unreachable: %s", e.reason)
+            status = "skip"
+        except Exception as e:
+            log.warning("pocket_tts-stream error: %s", e)
+            status = "skip"
+
+        if written % 2:
+            # A stream cut mid-sample would shift every later sample by one
+            # byte and turn the rest of the reply into noise. Pad it out.
+            try:
+                put(b"\x00")
+            except _PlayerGone:
+                return "broken_pipe"
+        return status
+
+    return _stream_chunks_to_ffplay(
+        get_next_text=get_next_text,
+        stream_chunk=stream_chunk,
+        on_player_pid=on_player_pid,
+        input_args=_FFPLAY_WAV_INPUT_ARGS,
+    )
+
+
 def synthesize_and_play_session(
     get_next_text: Callable[[], "str | None"],
     *,
@@ -641,6 +889,15 @@ def synthesize_and_play_session(
         if ok:
             return True
         log.info("streaming TTS unavailable; falling back per-chunk")
+    elif cfg.primary_tts == "pocket_tts":
+        if _stream_pocket_tts_to_ffplay(
+            get_next_text=get_next_text,
+            base_url=cfg.pocket_tts_url,
+            voice=cfg.pocket_tts_voice,
+            on_player_pid=on_player_pid,
+        ):
+            return True
+        log.info("pocket_tts streaming unavailable; falling back per-chunk")
 
     # Fallback: pull chunks one by one and play each via the file-based chain.
     any_played = False
@@ -660,10 +917,11 @@ def synthesize_and_play(
     """Synthesize `text` and play it. Blocks until audio finishes.
 
     Tries (in order):
-      1. Deepgram → ffplay streaming (low time-to-first-audio), only when
-         primary_tts is "deepgram" and a key is configured.
+      1. Streaming into ffplay (low time-to-first-audio): Deepgram when
+         primary_tts is "deepgram" and a key is configured, or Pocket TTS
+         when primary_tts is "pocket_tts" and its server answers.
       2. The file-based backend chain from `synthesize()` (deepgram, piper,
-         or say depending on primary/fallback config) → afplay.
+         pocket_tts or say depending on primary/fallback config) → afplay.
 
     Returns True if anything actually played, False otherwise. Never raises.
     `on_player_pid(pid)` is called whenever a playback subprocess is spawned,
@@ -687,8 +945,18 @@ def synthesize_and_play(
         if ok:
             return True
         log.info("streaming TTS unavailable; falling back to file-based synth")
+    elif cfg.primary_tts == "pocket_tts":
+        remaining = [text]
+        if _stream_pocket_tts_to_ffplay(
+            get_next_text=lambda: remaining.pop() if remaining else None,
+            base_url=cfg.pocket_tts_url,
+            voice=cfg.pocket_tts_voice,
+            on_player_pid=on_player_pid,
+        ):
+            return True
+        log.info("pocket_tts streaming unavailable; falling back to file-based synth")
 
-    # Path 2: file-based chain (deepgram → piper → say, per cfg).
+    # Path 2: file-based chain (deepgram → piper → pocket_tts → say, per cfg).
     path = synthesize(text)
     if path is None:
         return False

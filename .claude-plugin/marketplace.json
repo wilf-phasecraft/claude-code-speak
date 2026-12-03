@@ -5,15 +5,15 @@
     "email": "jace.croucher@gmail.com"
   },
   "metadata": {
-    "description": "Claude Code plugin that speaks Claude's responses aloud via Deepgram, Piper, or macOS `say`",
-    "version": "0.2.0"
+    "description": "Claude Code plugin that speaks Claude's responses aloud via Deepgram, Piper, Pocket TTS, or macOS `say`",
+    "version": "0.3.0"
   },
   "plugins": [
     {
       "name": "claude-speech",
       "source": "./",
-      "description": "Speaks the natural-language portions of Claude's responses aloud. Three TTS backends (Deepgram Aura-2 cloud, Piper local neural, macOS `say` local classic) with automatic fallback. Three modes: end-of-turn, with pre-tool cues, or hybrid with attention alerts.",
-      "version": "0.2.0",
+      "description": "Speaks the natural-language portions of Claude's responses aloud. Four TTS backends (Deepgram Aura-2 cloud, Piper local neural, Pocket TTS local neural, macOS `say` local classic) with automatic fallback. Three modes: end-of-turn, with pre-tool cues, or hybrid with attention alerts.",
+      "version": "0.3.0",
       "author": {
         "name": "Jason"
       },
@@ -23,6 +23,7 @@
         "tts",
         "deepgram",
         "piper",
+        "pocket-tts",
         "aura",
         "accessibility",
         "macos"

@@ -50,6 +50,12 @@ class Config:
     # Example: "~/piper-voices/en_US-amy-medium.onnx". The matching
     # `.onnx.json` config file must sit next to it (Piper convention).
     piper_voice: str = ""
+    # Base URL of a running `pocket-tts serve` instance (Kyutai Pocket TTS,
+    # MIT code / CC-BY-4.0 weights). Empty disables the backend.
+    pocket_tts_url: str = "http://localhost:8000"
+    # Built-in Pocket TTS voice name (e.g. "alba") or hf:// / https:// voice
+    # URL. Empty uses the server's default voice.
+    pocket_tts_voice: str = ""
 
 
 def plugin_root() -> Path:
@@ -179,6 +185,8 @@ def load() -> Config:
                                       defaults.speech_rate, "speech_rate", log,
                                       minimum=0.5, maximum=2.0),
             piper_voice=str(raw.get("piper_voice", defaults.piper_voice) or ""),
+            pocket_tts_url=str(raw.get("pocket_tts_url", defaults.pocket_tts_url) or ""),
+            pocket_tts_voice=str(raw.get("pocket_tts_voice", defaults.pocket_tts_voice) or ""),
         )
     except Exception as e:  # pragma: no cover — defensive last-resort
         log.error("unexpected error building Config from %s: %s", path, e)
