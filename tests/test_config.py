@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 
-def test_loads_config_from_plugin_root(plugin_root: Path, write_config):
+def test_loads_config_from_voice_home(voice_home: Path, write_config):
     from scripts import config
 
     write_config({"enabled": True, "mode": "B", "voice": "aura-2-orion-en"})
@@ -52,27 +52,27 @@ def test_say_voice_map_default(plugin_root: Path, write_config):
     assert cfg.say_voice_map["aura-2-orion-en"] == "Alex"
 
 
-def test_unreadable_file_returns_disabled(plugin_root: Path):
+def test_unreadable_file_returns_disabled(voice_home: Path):
     from scripts import config
 
     # Make config.json a directory so read_text raises IsADirectoryError (an OSError).
-    (plugin_root / "config.json").mkdir()
+    (voice_home / "config.json").mkdir()
     cfg = config.load()
     assert cfg.enabled is False
 
 
-def test_non_dict_json_returns_disabled(plugin_root: Path):
+def test_non_dict_json_returns_disabled(voice_home: Path):
     from scripts import config
 
-    (plugin_root / "config.json").write_text("[1, 2, 3]")
+    (voice_home / "config.json").write_text("[1, 2, 3]")
     cfg = config.load()
     assert cfg.enabled is False
 
 
-def test_invalid_json_returns_disabled(plugin_root: Path):
+def test_invalid_json_returns_disabled(voice_home: Path):
     from scripts import config
 
-    (plugin_root / "config.json").write_text("{not json}")
+    (voice_home / "config.json").write_text("{not json}")
     cfg = config.load()
     assert cfg.enabled is False
 
@@ -203,3 +203,12 @@ def test_piper_voice_coerces_non_string_to_empty(plugin_root: Path, write_config
     write_config({"enabled": True, "mode": "A", "piper_voice": None})
     cfg = config.load()
     assert cfg.piper_voice == ""
+
+
+def test_plugin_root_config_ignored(voice_home: Path, plugin_root: Path):
+    """A config.json in the (per-version) plugin directory is not read."""
+    from scripts import config
+
+    (plugin_root / "config.json").write_text('{"enabled": true}')
+    assert config.config_path() == voice_home / "config.json"
+    assert config.load().enabled is False

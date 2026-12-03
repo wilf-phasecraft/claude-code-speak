@@ -26,7 +26,7 @@ A Claude Code plugin that gives Claude a spoken voice. The natural-language part
 | **B** | Same as A, plus automatic short cues ("Looking that up", "Pulling it up") before tool calls via a hook-driven PreToolUse event. Both end-of-turn and pre-tool speech are fully deterministic and hook-driven. `speak_cli` is reserved for between-tool interjections only. |
 | **C** | Final response plus distinct alerts when Claude hits a `Notification` event (asks for permission, signals a blocker, etc.). |
 
-Mode is set via `config.json`. The setup skill regenerates `hooks/hooks.json` so only the hooks for the current mode are registered. In mode B, a `SessionStart` hook injects instructions forbidding Claude from narrating tool calls (the PreToolUse hook handles this deterministically) and reserving `speak_cli` for optional interjections between tool calls.
+Mode is set via `~/.claude/voice/config.json`. The setup skill regenerates `hooks/hooks.json` so only the hooks for the current mode are registered. In mode B, a `SessionStart` hook injects instructions forbidding Claude from narrating tool calls (the PreToolUse hook handles this deterministically) and reserving `speak_cli` for optional interjections between tool calls.
 
 ## Requirements
 
@@ -69,7 +69,7 @@ The setup skill walks you through installing the Python dependency (`claude-agen
 
 ## Configuration
 
-Plugin-level config lives in `config.json` at the repo root. The setup skill regenerates this — you shouldn't normally edit it by hand. Example:
+Plugin-level config lives in `~/.claude/voice/config.json`, alongside the Deepgram key and logs, so it survives plugin updates. The setup skill regenerates this — you shouldn't normally edit it by hand. Example:
 
 ```json
 {
@@ -102,14 +102,14 @@ To change voice or mode later, just say `change voice` or `change voice mode` an
 To temporarily mute Claude:
 
 ```bash
-echo '{"enabled": false}' | jq -s '.[0] * .[1]' config.json - > /tmp/c.json && mv /tmp/c.json config.json
+f=~/.claude/voice/config.json; jq '.enabled = false' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 ```
 
 (Or simply uninstall the plugin via `/plugin uninstall`.)
 
 ## Voices
 
-Four TTS backends are supported. Mix-and-match via `primary_tts` / `fallback_tts` in `config.json`.
+Four TTS backends are supported. Mix-and-match via `primary_tts` / `fallback_tts` in `~/.claude/voice/config.json`.
 
 ### Deepgram (cloud, default primary)
 
@@ -140,7 +140,7 @@ curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/m
 curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json
 ```
 
-Then in `config.json`:
+Then in `~/.claude/voice/config.json`:
 
 ```json
 {
@@ -164,7 +164,7 @@ The plugin talks to a resident `pocket-tts serve` HTTP server, so the model load
 uvx pocket-tts serve            # first run downloads the model; listens on localhost:8000
 ```
 
-Then in `config.json`:
+Then in `~/.claude/voice/config.json`:
 
 ```json
 {
@@ -215,7 +215,7 @@ Always available without configuration. The `voice` field is a Deepgram id, so w
 | `aura-2-zeus-en` | `Daniel` (en_GB) |
 | `aura-2-pandora-en` | `Karen` (en_AU) |
 
-Override the mapping in `config.json` to use any system voice (`say -v '?'` lists every voice on your machine):
+Override the mapping in `~/.claude/voice/config.json` to use any system voice (`say -v '?'` lists every voice on your machine):
 
 ```json
 {
@@ -262,6 +262,7 @@ Common fallbacks:
 ```
 ~/.claude/voice/
 ├── .env                       # DEEPGRAM_API_KEY
+├── config.json                # plugin configuration (written by the setup skill)
 ├── voice.log                  # diagnostic log
 ├── state/<session_id>.json    # per-session state (offsets, current pid)
 └── tmp/<uuid>.{mp3,wav,aiff}  # transient audio, deleted after playback

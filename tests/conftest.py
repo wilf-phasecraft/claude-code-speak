@@ -32,10 +32,10 @@ def plugin_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def write_config(plugin_root: Path):
-    """Helper to write a config.json under the plugin root."""
+def write_config(voice_home: Path):
+    """Helper to write a config.json under the voice home."""
     def _write(cfg: dict[str, Any]) -> Path:
-        path = plugin_root / "config.json"
+        path = voice_home / "config.json"
         path.write_text(json.dumps(cfg))
         return path
     return _write

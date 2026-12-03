@@ -2,7 +2,7 @@
 description: Toggle Claude Speech on or off (and stop any audio currently playing).
 ---
 
-Toggle the plugin's `enabled` flag in `config.json`. If muting, also stop any
+Toggle the plugin's `enabled` flag in `~/.claude/voice/config.json`. If muting, also stop any
 in-flight audio for the active session so the user gets immediate silence,
 not just "no future speech."
 
@@ -13,7 +13,8 @@ python3 -c "
 import json, sys
 from pathlib import Path
 sys.path.insert(0, '${CLAUDE_PLUGIN_ROOT}')
-cfg_path = Path('${CLAUDE_PLUGIN_ROOT}/config.json')
+from scripts.config import config_path
+cfg_path = config_path()
 cfg = json.loads(cfg_path.read_text())
 was_enabled = bool(cfg.get('enabled', True))
 cfg['enabled'] = not was_enabled

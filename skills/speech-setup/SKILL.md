@@ -153,7 +153,8 @@ audible cues for every tool call. Try A first if you're unsure.)"
 
 ## Step 5 — Write config.json
 
-Build the config object based on the user's picks and write to `${CLAUDE_PLUGIN_ROOT}/config.json`:
+Build the config object based on the user's picks and write to `~/.claude/voice/config.json`
+(create the directory if needed; it survives plugin updates, unlike the plugin directory):
 
 ```json
 {
@@ -175,8 +176,8 @@ Run:
 
 ```
 cd "${CLAUDE_PLUGIN_ROOT}"
-python3 -c "from scripts.hooks_gen import write; from pathlib import Path; \
-import json; cfg = json.load(open('config.json')); \
+python3 -c "from scripts.hooks_gen import write; from scripts.config import config_path; \
+from pathlib import Path; import json; cfg = json.load(open(config_path())); \
 write(mode=cfg['mode'], out_path=Path('hooks/hooks.json'))"
 ```
 
@@ -217,4 +218,4 @@ explicitly want to change them. Common shortcuts:
 - "change mode" → jump to Step 4 + 5 + 6.
 - "rotate key" → jump to Step 2 only.
 - "use pocket tts" → jump to Step 2b + 3 + 5 + 6 + 7.
-- "mute voice" → set `enabled: false` in config.json (skip hooks regen).
+- "mute voice" → set `enabled: false` in `~/.claude/voice/config.json` (skip hooks regen).

@@ -1,4 +1,4 @@
-"""Load and validate config.json from the plugin root.
+"""Load and validate config.json from the voice home directory.
 
 Hardened: load() must never raise. Any malformed config or filesystem
 error degrades to Config(enabled=False) with a log entry. Voice is a
@@ -12,7 +12,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
 
-from scripts.log import get_logger
+from scripts.log import get_logger, voice_home
 
 VALID_MODES = {"A", "B", "C"}
 
@@ -56,6 +56,16 @@ class Config:
     # Built-in Pocket TTS voice name (e.g. "alba") or hf:// / https:// voice
     # URL. Empty uses the server's default voice.
     pocket_tts_voice: str = ""
+
+
+def config_path() -> Path:
+    """Location of config.json.
+
+    Lives under the voice home (`~/.claude/voice/`) rather than the plugin
+    root: the plugin root is a per-version cache directory that is replaced on
+    every update, which would discard the user's configuration.
+    """
+    return voice_home() / "config.json"
 
 
 def plugin_root() -> Path:
@@ -138,7 +148,7 @@ def load() -> Config:
     """Load config.json; degrade silently to Config(enabled=False) on any error."""
     log = get_logger()
     defaults = Config()
-    path = plugin_root() / "config.json"
+    path = config_path()
     if not path.exists():
         log.info("config.json not found at %s; voice disabled", path)
         return defaults
