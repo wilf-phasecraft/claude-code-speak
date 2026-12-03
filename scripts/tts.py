@@ -1,6 +1,7 @@
-"""Text-to-speech with three local/cloud backends:
+"""Text-to-speech with four local/cloud backends:
 - Deepgram (cloud, neural Aura-2 voices, streaming-capable)
 - Piper (local, neural ONNX voices, file-based)
+- Pocket TTS (local, neural, via a `pocket-tts serve` HTTP server)
 - macOS `say` (local, classic system voices, file-based)
 
 The synthesize chain walks `[cfg.primary_tts, cfg.fallback_tts]` in order
@@ -194,6 +195,61 @@ def _synthesize_piper(
         return None
 
 
+POCKET_TTS_TIMEOUT_SECONDS = 30
+
+
+def _synthesize_pocket_tts(*, text: str, base_url: str, voice: str) -> Path | None:
+    """Synthesize `text` via a local `pocket-tts serve` HTTP server.
+
+    Kyutai Pocket TTS needs no phonemizer (SentencePiece tokenizer), so
+    unlike Piper/Kokoro it pulls in no GPL espeak-ng. Start the server once
+    with e.g. `uvx pocket-tts serve`; keeping it resident avoids paying the
+    model-load cost on every utterance.
+
+    POSTs form fields to `{base_url}/tts` and writes the returned WAV.
+    Returns None (and logs why) if unconfigured, unreachable, or empty.
+    Pocket TTS has no speed control, so `speech_rate` is not applied.
+    """
+    log = get_logger()
+    if not base_url:
+        log.info("pocket_tts: pocket_tts_url not configured; skipping")
+        return None
+
+    fields = {"text": text}
+    if voice:
+        fields["voice_url"] = voice
+    req = urllib.request.Request(
+        base_url.rstrip("/") + "/tts",
+        data=urllib.parse.urlencode(fields).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=POCKET_TTS_TIMEOUT_SECONDS) as resp:
+            audio = resp.read()
+    except urllib.error.HTTPError as e:
+        log.warning("pocket_tts returned %d: %s", e.code, e.reason)
+        return None
+    except urllib.error.URLError as e:
+        log.warning("pocket_tts unreachable at %s: %s", base_url, e.reason)
+        return None
+    except Exception as e:
+        log.warning("pocket_tts unexpected error: %s", e)
+        return None
+
+    if not audio:
+        log.warning("pocket_tts returned empty body")
+        return None
+    try:
+        out = _tmp_dir() / f"{uuid.uuid4().hex}.wav"
+        out.write_bytes(audio)
+    except OSError as e:
+        log.warning("pocket_tts could not write tmp file: %s", e)
+        return None
+    return out
+
+
 SAY_TIMEOUT_SECONDS = 15
 
 
@@ -229,7 +285,7 @@ def _synthesize_say(*, text: str, voice_name: str) -> Path | None:
         return None
 
 
-_VALID_BACKENDS = ("deepgram", "piper", "say")
+_VALID_BACKENDS = ("deepgram", "piper", "pocket_tts", "say")
 
 
 def _try_backend(backend: str, *, text: str, cfg, api_key: str) -> Path | None:
@@ -253,6 +309,12 @@ def _try_backend(backend: str, *, text: str, cfg, api_key: str) -> Path | None:
             text=text,
             voice_path=cfg.piper_voice,
             speech_rate=cfg.speech_rate,
+        )
+    if backend == "pocket_tts":
+        return _synthesize_pocket_tts(
+            text=text,
+            base_url=cfg.pocket_tts_url,
+            voice=cfg.pocket_tts_voice,
         )
     if backend == "say":
         say_voice = cfg.say_voice_map.get(cfg.voice, "Samantha")

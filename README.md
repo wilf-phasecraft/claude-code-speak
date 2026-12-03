@@ -4,9 +4,9 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#requirements)
 [![Claude Code](https://img.shields.io/badge/Claude%20Code-plugin-7c4dff.svg)](https://claude.com/claude-code)
-[![TTS](https://img.shields.io/badge/TTS-Deepgram%20%7C%20Piper%20%7C%20say-2ea44f.svg)](#voices)
+[![TTS](https://img.shields.io/badge/TTS-Deepgram%20%7C%20Piper%20%7C%20Pocket%20TTS%20%7C%20say-2ea44f.svg)](#voices)
 
-A Claude Code plugin that gives Claude a spoken voice. The natural-language parts of Claude's responses are spoken aloud through one of three TTS backends — Deepgram Aura-2 (cloud), Piper (local neural), or macOS `say` (local classic) — with automatic fallback if the primary fails. Code, tool calls, file paths, and other non-prose are filtered out.
+A Claude Code plugin that gives Claude a spoken voice. The natural-language parts of Claude's responses are spoken aloud through one of four TTS backends — Deepgram Aura-2 (cloud), Piper (local neural), Kyutai Pocket TTS (local neural), or macOS `say` (local classic) — with automatic fallback if the primary fails. Code, tool calls, file paths, and other non-prose are filtered out.
 
 ## What it does
 
@@ -36,6 +36,7 @@ Mode is set via `config.json`. The setup skill regenerates `hooks/hooks.json` so
 - Optional but recommended: a [Deepgram](https://deepgram.com) API key (free tier works; Aura-2 voices are well above `say` quality)
 - Optional but recommended: `ffplay` from `ffmpeg` (`brew install ffmpeg`). With `ffplay`, audio streams directly from Deepgram for ~1s time-to-first-audio. Without it, the plugin falls back to writing temp mp3s and playing with `afplay`.
 - Optional: [Piper](https://github.com/rhasspy/piper) for local neural TTS that beats `say` quality without needing a network. See the [Voices](#voices) section below.
+- Optional: [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) for local neural TTS with no GPL dependencies (MIT code, CC BY 4.0 weights). Needs [`uv`](https://docs.astral.sh/uv/) (`brew install uv`). See [Voices](#voices).
 
 ## Install
 
@@ -78,13 +79,15 @@ Plugin-level config lives in `config.json` at the repo root. The setup skill reg
   "primary_tts": "deepgram",
   "fallback_tts": "say",
   "piper_voice": "",
+  "pocket_tts_url": "http://localhost:8000",
+  "pocket_tts_voice": "",
   "say_voice_map": {},
   "rewrite": false,
   "speech_rate": 1.0
 }
 ```
 
-`primary_tts` and `fallback_tts` each accept `"deepgram"`, `"piper"`, or `"say"`. The plugin tries primary first; if that backend's prerequisites are missing or it returns no audio, it falls through to fallback. See [Voices](#voices) for backend details.
+`primary_tts` and `fallback_tts` each accept `"deepgram"`, `"piper"`, `"pocket_tts"`, or `"say"`. The plugin tries primary first; if that backend's prerequisites are missing or it returns no audio, it falls through to fallback. See [Voices](#voices) for backend details.
 
 Your Deepgram key lives **outside the repo** at `~/.claude/voice/.env`:
 
@@ -106,7 +109,7 @@ echo '{"enabled": false}' | jq -s '.[0] * .[1]' config.json - > /tmp/c.json && m
 
 ## Voices
 
-Three TTS backends are supported. Mix-and-match via `primary_tts` / `fallback_tts` in `config.json`.
+Four TTS backends are supported. Mix-and-match via `primary_tts` / `fallback_tts` in `config.json`.
 
 ### Deepgram (cloud, default primary)
 
@@ -148,6 +151,57 @@ Then in `config.json`:
 ```
 
 Each `.onnx` file ships with a sibling `.onnx.json`; both must live in the same directory. Piper voices range from ~20MB (low) to ~75MB (high) — `medium` is usually the sweet spot.
+
+Licensing note: Piper and its phonemizer (espeak-ng) are GPL-3.0. If that is a problem for you, use Pocket TTS below.
+
+### Pocket TTS (local neural)
+
+[Pocket TTS](https://github.com/kyutai-labs/pocket-tts) is Kyutai's 100M-parameter model. It runs on CPU at a few times real-time and needs no phonemizer, so it pulls in no GPL code: the code is MIT, the weights are CC BY 4.0 (credit Kyutai), and each built-in voice has its own licence on the [voice card](https://huggingface.co/kyutai/tts-voices). Try it in the browser at [kyutai.org/pocket-tts](https://kyutai.org/pocket-tts).
+
+The plugin talks to a resident `pocket-tts serve` HTTP server, so the model loads once rather than on every reply. Start it:
+
+```bash
+uvx pocket-tts serve            # first run downloads the model; listens on localhost:8000
+```
+
+Then in `config.json`:
+
+```json
+{
+  "primary_tts": "pocket_tts",
+  "fallback_tts": "say",
+  "pocket_tts_voice": "alba"
+}
+```
+
+- `pocket_tts_voice` takes a built-in voice name (`alba`, `marius`, `javert`, `jean`, `fantine`, `cosette`, `eponine`, `azelma`, …) or an `hf://` / `https://` URL to a voice. Leave it empty to use the server's default voice.
+- `pocket_tts_url` points at the server (default `http://localhost:8000`). Change it if you run `serve --port`.
+- `speech_rate` does not apply to Pocket TTS.
+- Audio is file-based: each chunk is rendered fully, then played with `afplay`.
+- If the server is not running, the plugin falls through to `fallback_tts`.
+
+To keep the server running across logins, add a launchd agent at `~/Library/LaunchAgents/com.kyutai.pocket-tts.plist`. Use the absolute path from `which uvx`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.kyutai.pocket-tts</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/uvx</string>
+    <string>pocket-tts</string>
+    <string>serve</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/tmp/pocket-tts.log</string>
+</dict>
+</plist>
+```
+
+Load it with `launchctl load ~/Library/LaunchAgents/com.kyutai.pocket-tts.plist`. Check it with `curl -s localhost:8000/health`.
 
 ### macOS `say` (local classic)
 
@@ -197,6 +251,7 @@ Common fallbacks:
 | Deepgram 5xx, timeout, or mid-stream error | Fall through to file-based playback, then to the configured fallback backend (`piper` or `say`) |
 | No Deepgram key configured | Skip Deepgram, speak via the fallback backend |
 | Piper binary or voice model missing | Skip Piper, fall through to `say` |
+| Pocket TTS server not running or erroring | Skip Pocket TTS, fall through to the fallback backend |
 | Haiku auth fails (when rewrite is enabled) | Speak the heuristic-stripped text raw |
 | Stripped text is empty | Stay silent for this turn |
 | Audio device unavailable | Log and stay silent |
@@ -208,7 +263,7 @@ Common fallbacks:
 ├── .env                       # DEEPGRAM_API_KEY
 ├── voice.log                  # diagnostic log
 ├── state/<session_id>.json    # per-session state (offsets, current pid)
-└── tmp/<uuid>.{mp3,aiff}      # transient audio, deleted after playback
+└── tmp/<uuid>.{mp3,wav,aiff}  # transient audio, deleted after playback
 ```
 
 The plugin repo itself contains code, hooks, the setup skill, and example config. No user data lives in the repo.
@@ -234,6 +289,7 @@ Named `speech-*` rather than `voice-*` to avoid clashing with Anthropic's built-
 
 - Overlap synthesis: kick off the next chunk's Deepgram request before the current chunk finishes streaming, so its bytes are ready the moment the previous audio drains.
 - Piper streaming via `--output_raw` piped into `ffplay` (currently file-based).
+- Pocket TTS streaming: the server already streams WAV, so it could feed `ffplay` the way Deepgram does (currently file-based).
 - Linux/Windows fallback (replace `say` with `espeak-ng`).
 - Cost telemetry surfaced through the setup skill.
 

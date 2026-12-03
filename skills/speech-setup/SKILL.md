@@ -1,6 +1,6 @@
 ---
 name: speech-setup
-description: Configure or change Claude Speech — install deps, set the Deepgram API key, pick a voice and a mode (A/B/C), regenerate hooks.json, smoke test.
+description: Configure or change Claude Speech — install deps, set the Deepgram API key or a local Pocket TTS server, pick a voice and a mode (A/B/C), regenerate hooks.json, smoke test.
 triggers:
   - set up speech
   - configure speech
@@ -48,8 +48,11 @@ test -s ~/.claude/voice/.env && grep -q '^DEEPGRAM_API_KEY=' ~/.claude/voice/.en
 
 If MISSING, ask the user:
 
-> "Do you have a Deepgram API key? (Paste it now to enable Aura-2 voice quality, or
-> say 'skip' to use the macOS `say` fallback only.)"
+> "Do you have a Deepgram API key? (Paste it now to enable Aura-2 voice quality,
+> say 'pocket' to use the local Pocket TTS engine instead, or say 'skip' to use
+> the macOS `say` fallback only.)"
+
+If they say 'pocket', go to Step 2b.
 
 If they paste a key, write it to `~/.claude/voice/.env`:
 
@@ -61,9 +64,51 @@ chmod 600 ~/.claude/voice/.env
 
 If they skip, set `primary_tts: "say"` in the next step's config.
 
+## Step 2b — Pocket TTS (only if chosen)
+
+Pocket TTS runs locally behind a `pocket-tts serve` HTTP server. Check whether one is
+already up:
+
+```
+curl -sf http://localhost:8000/health && echo UP || echo DOWN
+```
+
+If DOWN, check for `uvx` with `command -v uvx`. If it is missing, tell the user to
+run `brew install uv` and stop until they have. Then start the server in the
+background:
+
+```
+mkdir -p ~/.claude/voice
+nohup uvx pocket-tts serve > ~/.claude/voice/pocket-tts.log 2>&1 &
+```
+
+The first start downloads the model, so poll the health check every few seconds
+for up to two minutes. If it never comes up, show the last lines of
+`~/.claude/voice/pocket-tts.log` and stop.
+
+Tell the user the server does not survive a reboot, and that the README has a
+launchd agent that keeps it running.
+
+Set `primary_tts: "pocket_tts"` in Step 5's config, then go to Step 3.
+
 ## Step 3 — Voice picker
 
-Present these six curated Aura-2 voices with one-liners:
+If the user chose Pocket TTS, present these built-in voices instead of the Aura-2 list
+and store the choice as `pocket_tts_voice`: `alba` (default), `marius`, `javert`,
+`jean`, `fantine`, `cosette`, `eponine`, `azelma`. To preview one, run:
+
+```
+cd "${CLAUDE_PLUGIN_ROOT}" && python3 -c "
+from scripts.tts import _synthesize_pocket_tts
+p = _synthesize_pocket_tts(text='Hi, this is the voice',
+                           base_url='http://localhost:8000', voice='<voice-name>')
+import subprocess; subprocess.run(['afplay', str(p)])
+"
+```
+
+Leave `voice` at its default; it still picks the `say` voice for the fallback.
+
+Otherwise, present these six curated Aura-2 voices with one-liners:
 
 - `aura-2-thalia-en` — clear, confident, energetic American female (default)
 - `aura-2-orion-en`  — approachable American male
@@ -115,12 +160,14 @@ Build the config object based on the user's picks and write to `${CLAUDE_PLUGIN_
   "enabled": true,
   "mode": "<A|B|C>",
   "voice": "<chosen-voice-id>",
-  "primary_tts": "<deepgram or say>",
+  "primary_tts": "<deepgram, pocket_tts or say>",
   "fallback_tts": "say",
   "rewrite": false,
   "speech_rate": 1.0
 }
 ```
+
+If the user chose Pocket TTS, also add `"pocket_tts_voice": "<chosen-voice-name>"`.
 
 ## Step 6 — Regenerate hooks.json
 
@@ -151,7 +198,7 @@ import subprocess; subprocess.run(['afplay', str(p)])
 ```
 
 Ask: "Did you hear that?" If they heard the wrong voice (e.g. `say` when they
-expected Aura), check `~/.claude/voice/voice.log` for the fallback reason and
+expected Aura or Pocket TTS), check `~/.claude/voice/voice.log` for the fallback reason and
 surface it.
 
 ## Step 8 — Reload notice
@@ -169,4 +216,5 @@ explicitly want to change them. Common shortcuts:
 - "change voice" → jump to Step 3 + 5 + 6.
 - "change mode" → jump to Step 4 + 5 + 6.
 - "rotate key" → jump to Step 2 only.
+- "use pocket tts" → jump to Step 2b + 3 + 5 + 6 + 7.
 - "mute voice" → set `enabled: false` in config.json (skip hooks regen).
