@@ -236,7 +236,8 @@ def _synthesize_pocket_tts(*, text: str, base_url: str, voice: str) -> Path | No
 
     POSTs form fields to `{base_url}/tts` and writes the returned WAV.
     Returns None (and logs why) if unconfigured, unreachable, or empty.
-    Pocket TTS has no speed control, so `speech_rate` is not applied.
+    Pocket TTS has no speed control, so `speech_rate` is not applied here; the
+    streaming path applies it on playback.
     """
     log = get_logger()
     if not base_url:
@@ -573,6 +574,22 @@ _FFPLAY_MP3_INPUT_ARGS = ("-fflags", "nobuffer", "-probesize", "32", "-analyzedu
 # probing; the small probesize/analyzeduration still keep startup fast.
 _FFPLAY_WAV_INPUT_ARGS = ("-f", "wav", "-probesize", "32", "-analyzeduration", "0")
 
+# ffmpeg's `atempo` filter accepts 0.5-2.0 in every release; outside that
+# range it would need chaining.
+_ATEMPO_MIN, _ATEMPO_MAX = 0.5, 2.0
+
+
+def _atempo_args(speech_rate: float) -> "tuple[str, ...]":
+    """ffplay arguments that change playback speed without changing pitch.
+
+    Pocket TTS has no server-side speed control, so `speech_rate` is applied
+    on playback. Empty at rate 1.0 so the default path adds no filter.
+    """
+    rate = max(_ATEMPO_MIN, min(speech_rate or 1.0, _ATEMPO_MAX))
+    if rate == 1.0:
+        return ()
+    return ("-af", f"atempo={rate:.2f}")
+
 
 def _stream_chunks_to_ffplay(
     *,
@@ -769,6 +786,7 @@ def _stream_pocket_tts_to_ffplay(
     base_url: str,
     voice: str,
     on_player_pid: Callable[[int], None],
+    speech_rate: float = 1.0,
 ) -> bool:
     """Stream Pocket TTS audio for each chunk into a single ffplay.
 
@@ -778,8 +796,9 @@ def _stream_pocket_tts_to_ffplay(
     forwarded, so ffplay sees one continuous WAV and plays it gaplessly.
 
     Checks `{base_url}/health` before taking any chunk, so a stopped server
-    leaves every chunk for the file-based fallback. Returns True if at least
-    one chunk streamed. Never raises.
+    leaves every chunk for the file-based fallback. `speech_rate` is applied
+    by ffplay's `atempo` filter. Returns True if at least one chunk streamed.
+    Never raises.
     """
     log = get_logger()
     if not base_url:
@@ -847,7 +866,7 @@ def _stream_pocket_tts_to_ffplay(
         get_next_text=get_next_text,
         stream_chunk=stream_chunk,
         on_player_pid=on_player_pid,
-        input_args=_FFPLAY_WAV_INPUT_ARGS,
+        input_args=_FFPLAY_WAV_INPUT_ARGS + _atempo_args(speech_rate),
     )
 
 
@@ -895,6 +914,7 @@ def synthesize_and_play_session(
             base_url=cfg.pocket_tts_url,
             voice=cfg.pocket_tts_voice,
             on_player_pid=on_player_pid,
+            speech_rate=cfg.speech_rate,
         ):
             return True
         log.info("pocket_tts streaming unavailable; falling back per-chunk")
@@ -952,6 +972,7 @@ def synthesize_and_play(
             base_url=cfg.pocket_tts_url,
             voice=cfg.pocket_tts_voice,
             on_player_pid=on_player_pid,
+            speech_rate=cfg.speech_rate,
         ):
             return True
         log.info("pocket_tts streaming unavailable; falling back to file-based synth")

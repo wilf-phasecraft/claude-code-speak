@@ -290,18 +290,20 @@ def test_health_check(voice_home, monkeypatch):
 def test_session_routes_pocket_to_streaming(voice_home, monkeypatch, write_config):
     from scripts import tts
 
-    write_config({"enabled": True, "primary_tts": "pocket_tts", "pocket_tts_voice": "alba"})
+    write_config({"enabled": True, "primary_tts": "pocket_tts", "pocket_tts_voice": "alba",
+                  "speech_rate": 1.4})
     seen = {}
 
-    def fake_stream(*, get_next_text, base_url, voice, on_player_pid):
+    def fake_stream(*, get_next_text, base_url, voice, on_player_pid, speech_rate):
         seen["texts"] = [get_next_text(), get_next_text(), get_next_text()]
         seen["voice"] = voice
+        seen["rate"] = speech_rate
         return True
 
     monkeypatch.setattr(tts, "_stream_pocket_tts_to_ffplay", fake_stream)
     get_next, _ = _chunks("one", "two")
     assert tts.synthesize_and_play_session(get_next, on_player_pid=lambda p: None)
-    assert seen == {"texts": ["one", "two", None], "voice": "alba"}
+    assert seen == {"texts": ["one", "two", None], "voice": "alba", "rate": 1.4}
 
 
 def test_session_falls_back_to_files_when_streaming_unavailable(
@@ -332,7 +334,7 @@ def test_single_text_routes_pocket_to_streaming(voice_home, monkeypatch, write_c
     write_config({"enabled": True, "primary_tts": "pocket_tts"})
     got = []
 
-    def fake_stream(*, get_next_text, base_url, voice, on_player_pid):
+    def fake_stream(*, get_next_text, base_url, voice, on_player_pid, speech_rate):
         got.extend([get_next_text(), get_next_text()])
         return True
 
@@ -401,3 +403,39 @@ def test_relayed_stream_decodes_to_exact_pcm(voice_home, monkeypatch, tmp_path):
 
     assert ok is True
     assert out.read_bytes() == pcm["one"] + pcm["two"]
+
+
+# ---------- playback speed ----------
+
+@pytest.mark.parametrize("rate, expected", [
+    (1.0, ()),
+    (1.25, ("-af", "atempo=1.25")),
+    (3.0, ("-af", "atempo=2.00")),
+    (0.1, ("-af", "atempo=0.50")),
+])
+def test_atempo_args(voice_home, rate, expected):
+    from scripts import tts
+    assert tts._atempo_args(rate) == expected
+
+
+def test_pocket_ffplay_applies_speech_rate(stream_env, monkeypatch):
+    tts, _, spawned = stream_env
+    monkeypatch.setattr(tts.urllib.request, "urlopen",
+                        lambda req, timeout: _TrickleResponse(make_stream_wav(b"\x00\x00")))
+    get_next, _ = _chunks("one")
+    tts._stream_pocket_tts_to_ffplay(
+        get_next_text=get_next, base_url="http://x", voice="",
+        on_player_pid=lambda p: None, speech_rate=1.5)
+    argv = spawned[0][0]
+    assert argv[argv.index("-af") + 1] == "atempo=1.50"
+    assert argv.index("-af") < argv.index("-i")
+
+
+def test_pocket_ffplay_default_rate_has_no_filter(stream_env, monkeypatch):
+    tts, _, spawned = stream_env
+    monkeypatch.setattr(tts.urllib.request, "urlopen",
+                        lambda req, timeout: _TrickleResponse(make_stream_wav(b"\x00\x00")))
+    get_next, _ = _chunks("one")
+    tts._stream_pocket_tts_to_ffplay(
+        get_next_text=get_next, base_url="http://x", voice="", on_player_pid=lambda p: None)
+    assert "-af" not in spawned[0][0]

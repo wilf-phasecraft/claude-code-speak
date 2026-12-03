@@ -28,7 +28,7 @@ def test_defaults_apply_when_keys_missing(plugin_root: Path, write_config):
     assert cfg.speech_rate == pytest.approx(1.0)
 
 
-def test_missing_file_returns_disabled_defaults(plugin_root: Path):
+def test_missing_file_returns_disabled_defaults(voice_home: Path):
     from scripts import config
 
     cfg = config.load()

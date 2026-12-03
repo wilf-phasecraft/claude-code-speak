@@ -176,7 +176,7 @@ Then in `~/.claude/voice/config.json`:
 
 - `pocket_tts_voice` takes a built-in voice name (`alba`, `marius`, `javert`, `jean`, `fantine`, `cosette`, `eponine`, `azelma`, …) or an `hf://` / `https://` URL to a voice. Leave it empty to use the server's default voice.
 - `pocket_tts_url` points at the server (default `http://localhost:8000`). Change it if you run `serve --port`.
-- `speech_rate` does not apply to Pocket TTS.
+- `speech_rate` is applied on playback through ffplay's `atempo` filter (0.5–2.0, pitch preserved), because the server has no speed control. It does not apply to the file-based fallback path (used when ffplay is missing).
 - With `ffplay` installed, audio streams: playback starts as soon as the server sends the first samples, and all chunks of a reply share one `ffplay`, so there are no gaps between sentences. Without `ffplay`, each chunk is rendered fully, then played with `afplay`.
 - Speech still starts only after Claude finishes its reply, because the plugin speaks from the `Stop` hook.
 - If the server is not running, the plugin falls through to `fallback_tts`.
