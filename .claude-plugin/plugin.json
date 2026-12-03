@@ -1,6 +1,6 @@
 {
   "name": "claude-speech",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Speak Claude's responses aloud via Deepgram, Piper, Pocket TTS, or macOS `say`",
   "author": {
     "name": "Jason",
