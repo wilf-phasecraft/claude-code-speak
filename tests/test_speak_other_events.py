@@ -288,3 +288,20 @@ def test_mode_b_session_start_instruction_forbids_tool_narration():
     for phrase in forbidden_phrases:
         assert phrase not in text_lower, \
             f"old pre-tool narration instruction leaking through: {phrase!r}"
+
+
+def test_prompt_submit_clears_silence_flag(voice_home, plugin_root, write_config,
+                                            monkeypatch, tmp_path):
+    """A silence flag left by an interrupted turn must not carry into the next."""
+    write_config({"enabled": True, "mode": "A"})
+    from scripts import speak, playback, state as state_mod
+
+    monkeypatch.setattr(playback, "clear_and_kill", lambda sid: None)
+    s = state_mod.load("S")
+    s.silence_next_stop = True
+    state_mod.save(s)
+
+    payload = {"hook_event_name": "UserPromptSubmit", "session_id": "S",
+               "transcript_path": str(tmp_path / "none.jsonl")}
+    assert speak.run(json.dumps(payload)) == 0
+    assert state_mod.load("S").silence_next_stop is False

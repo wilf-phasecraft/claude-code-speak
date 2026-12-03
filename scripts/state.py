@@ -65,6 +65,9 @@ class SessionState:
     # speak "making an edit" once, not three times. Reset at UserPromptSubmit
     # so each new turn always hears its first cue.
     last_pre_tool_phrase: str | None = None
+    # Set by /speech-stop so the Stop hook of the same turn stays silent;
+    # otherwise the command's own confirmation reply would be spoken aloud.
+    silence_next_stop: bool = False
 
 
 def _path(session_id: str) -> Path:
@@ -103,6 +106,7 @@ def load(session_id: str) -> SessionState:
         interactive=bool(raw.get("interactive", False)),
         last_spoken_msg_id=raw.get("last_spoken_msg_id") or None,
         last_pre_tool_phrase=raw.get("last_pre_tool_phrase") or None,
+        silence_next_stop=bool(raw.get("silence_next_stop", False)),
     )
 
 

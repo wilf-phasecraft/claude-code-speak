@@ -74,6 +74,15 @@ def _handle_stop(payload: dict) -> None:
         return
     msg_id, full_text = res
 
+    # One-shot: /speech-stop's confirmation reply must not be spoken. Advance
+    # last_spoken_msg_id regardless so the next Stop waits for a new message.
+    if s.silence_next_stop:
+        log.info("Stop: silenced by /speech-stop; skipping")
+        s.silence_next_stop = False
+        s.last_spoken_msg_id = msg_id
+        state_mod.save(s)
+        return
+
     stripped = extract.strip_for_voice(full_text, min_words=cfg.min_words)
     if not stripped:
         log.info("Stop: stripped text empty; full_text=%r", full_text[:80])
@@ -132,6 +141,10 @@ def _handle_user_prompt_submit(payload: dict) -> None:
     # Reset the PreToolUse dedup cache so the first cue of the new turn
     # always plays, even if it matches the last cue of the previous turn.
     s.last_pre_tool_phrase = None
+
+    # A flag left over from an interrupted turn (no Stop fired) must not
+    # silence this one.
+    s.silence_next_stop = False
 
     state_mod.save(s)
     # Take over as the active speaking session — any previously-active session

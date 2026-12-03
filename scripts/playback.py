@@ -101,6 +101,20 @@ def clear_and_kill(session_id: str) -> None:
         log.warning("clear_and_kill save failed for %s: %s", session_id, e)
 
 
+def stop_and_silence_turn(session_id: str) -> None:
+    """Stop playback for `session_id` and suppress speech at this turn's Stop hook.
+
+    Never raises.
+    """
+    clear_and_kill(session_id)
+    try:
+        s = state_mod.load(session_id)
+        s.silence_next_stop = True
+        state_mod.save(s)
+    except Exception as e:
+        get_logger().warning("stop_and_silence_turn failed for %s: %s", session_id, e)
+
+
 def player_loop(session_id: str) -> None:
     """Drain the session queue through one streaming session for gapless audio.
 

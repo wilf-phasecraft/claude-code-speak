@@ -97,3 +97,41 @@ def test_stop_skips_when_voicify_returns_empty(voice_home, plugin_root, write_co
 
 async def _async_return(value):
     return value
+
+
+def test_silenced_stop_skips_once(voice_home, plugin_root, write_config,
+                                   monkeypatch, tmp_path):
+    """A silenced Stop speaks nothing, clears the flag and advances
+    last_spoken_msg_id; the following Stop speaks normally."""
+    write_config({"enabled": True, "mode": "A"})
+    transcript = tmp_path / "session.jsonl"
+    _write_jsonl(transcript, [
+        {"type": "assistant", "message": {"id": "m1", "content": [
+            {"type": "text", "text": "Stopped voice for session abc."}
+        ]}},
+    ])
+    from scripts import speak, playback, state as state_mod
+
+    s = state_mod.load("abc")
+    s.interactive = True
+    s.silence_next_stop = True
+    state_mod.save(s)
+
+    enqueued = []
+    monkeypatch.setattr(playback, "enqueue", lambda sid, text: enqueued.append(text))
+    payload = {"session_id": "abc", "transcript_path": str(transcript),
+               "hook_event_name": "Stop"}
+
+    assert speak.run(json.dumps(payload)) == 0
+    s = state_mod.load("abc")
+    assert enqueued == []
+    assert s.silence_next_stop is False
+    assert s.last_spoken_msg_id == "m1"
+
+    _write_jsonl(transcript, [
+        {"type": "assistant", "message": {"id": "m2", "content": [
+            {"type": "text", "text": "Here is some prose to speak about today."}
+        ]}},
+    ])
+    assert speak.run(json.dumps(payload)) == 0
+    assert enqueued
